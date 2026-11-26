@@ -22,6 +22,33 @@ export function cellFillRatio(
   return Math.min(1, (overlapEnd - overlapStart) / cellDuration)
 }
 
+/** Union of all sessions' overlap in one hour cell (for doodle grid). */
+export function cellFillRatioAll(
+  sessions: Session[],
+  dayKey: string,
+  hour: number,
+  nowMs: number = Date.now(),
+): number {
+  const { startMs: cellStart, endMs: cellEnd } = jerusalemHourBoundsUtc(dayKey, hour)
+  const intervals: { start: number; end: number }[] = []
+
+  for (const s of sessions) {
+    if (s.deletedAt) continue
+    const sessionStart = new Date(s.startedAt).getTime()
+    const sessionEnd = s.endedAt ? new Date(s.endedAt).getTime() : nowMs
+    const overlapStart = Math.max(sessionStart, cellStart)
+    const overlapEnd = Math.min(sessionEnd, cellEnd)
+    if (overlapStart < overlapEnd) {
+      intervals.push({ start: overlapStart, end: overlapEnd })
+    }
+  }
+
+  const merged = mergeIntervals(intervals)
+  const overlapMs = unionDurationMs(merged)
+  const cellDuration = cellEnd - cellStart
+  return cellDuration > 0 ? Math.min(1, overlapMs / cellDuration) : 0
+}
+
 function sessionIntervalsInRange(
   sessions: Session[],
   rangeStartMs: number,

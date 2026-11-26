@@ -61,7 +61,7 @@ export function AppShell() {
 
       <main className="app-shell__main">
         {tab === 'timer' && <TimerView refreshKey={sessionBump} />}
-        {tab === 'week' && <WeekPage />}
+        {tab === 'week' && <WeekPage refreshKey={sessionBump} onMutation={onTimerMutation} />}
         {tab === 'insights' && <InsightsPage />}
       </main>
 

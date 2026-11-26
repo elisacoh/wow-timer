@@ -159,7 +159,7 @@ describe('useTimer play/pause mutations', () => {
     await act(async () => {
       await Promise.resolve()
     })
-    deps.findActiveSession.mockClear()
+    vi.mocked(deps.findActiveSession).mockClear()
 
     await act(async () => {
       await result.current.play()

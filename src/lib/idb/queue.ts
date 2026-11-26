@@ -30,6 +30,7 @@ export type UpsertSessionPayload = {
   startedAt: string
   endedAt: string | null
   version?: number
+  userId?: string
 }
 
 export type SoftDeleteSessionPayload = {
@@ -137,7 +138,7 @@ function optimisticSessionFromMutation(m: Mutation, existing?: Session): Session
       const p = m.payload as UpsertSessionPayload
       return {
         id: p.sessionId,
-        userId: existing?.userId ?? '',
+        userId: p.userId ?? existing?.userId ?? '',
         startedAt: p.startedAt,
         endedAt: p.endedAt,
         createdAt: existing?.createdAt ?? p.startedAt,

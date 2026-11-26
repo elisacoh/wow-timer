@@ -1,8 +1,17 @@
-export function WeekPage() {
+import { useAuth } from '../hooks/useAuth'
+import { WeekView } from '../components/week/WeekView'
+
+type WeekPageProps = {
+  refreshKey?: number
+  onMutation?: () => void
+}
+
+export function WeekPage({ refreshKey = 0, onMutation }: WeekPageProps) {
+  const { roleContext } = useAuth()
+  const ownerId = roleContext?.focusedTrackerOwnerId ?? ''
+  const canEdit = roleContext?.mode === 'player'
+
   return (
-    <section className="stub-page" aria-label="Semaine">
-      <h2 className="stub-page__title">Semaine</h2>
-      <p className="stub-page__body">Grille hebdo — bientôt dans la prochaine tâche.</p>
-    </section>
+    <WeekView ownerId={ownerId} canEdit={canEdit} refreshKey={refreshKey} onMutation={onMutation} />
   )
 }
