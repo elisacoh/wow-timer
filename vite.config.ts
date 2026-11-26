@@ -10,8 +10,8 @@ export default defineConfig({
       manifest: {
         name: 'WoW Timer',
         short_name: 'WoW Timer',
-        theme_color: '#f3efe6',
-        background_color: '#f3efe6',
+        theme_color: '#ebe4d6',
+        background_color: '#ebe4d6',
         display: 'standalone',
         start_url: '/',
         icons: [
