@@ -17,11 +17,12 @@ export type AuthUser = {
 }
 
 export type RoleContext = {
-  /** Whose sessions the UI focuses on in V1 */
-  focusOwnerId: string
-  focusRole: 'player' | 'viewer'
+  mode: 'player' | 'viewer'
+  userId: string
   /** Active viewer memberships (excluding own tracker). Task 10: pick focus tracker / switch UI */
   viewerOwnerIds: string[]
+  /** Whose sessions the UI focuses on; V1 defaults to own tracker */
+  focusedTrackerOwnerId: string
 }
 
 export type UseAuthValue = {
@@ -31,6 +32,8 @@ export type UseAuthValue = {
   signInWithMagicLink: (email: string) => Promise<{ error: string | null }>
   signOut: () => Promise<void>
   roleContext: RoleContext | null
+  /** Set when bind_pending_invites fails after login; non-fatal */
+  inviteBindWarning: string | null
 }
 
 export function toAuthUser(user: User): AuthUser {
@@ -49,7 +52,12 @@ export async function resolveRoleContext(
     .eq('status', 'active')
 
   if (error) {
-    return { focusOwnerId: userId, focusRole: 'player', viewerOwnerIds: [] }
+    return {
+      mode: 'player',
+      userId,
+      viewerOwnerIds: [],
+      focusedTrackerOwnerId: userId,
+    }
   }
 
   const viewerOwnerIds = (data ?? [])
@@ -57,25 +65,34 @@ export async function resolveRoleContext(
     .filter((ownerId) => ownerId !== userId)
 
   return {
-    focusOwnerId: userId,
-    focusRole: 'player',
+    mode: 'player',
+    userId,
     viewerOwnerIds,
+    focusedTrackerOwnerId: userId,
   }
 }
 
-export async function bindPendingInvites(client: SupabaseClient): Promise<void> {
+export async function bindPendingInvites(client: SupabaseClient): Promise<string | null> {
   const { error } = await client.rpc('bind_pending_invites')
   if (error) {
     console.warn('bind_pending_invites:', error.message)
+    return error.message
   }
+  return null
+}
+
+export type AuthenticatedSessionResult = {
+  roleContext: RoleContext
+  inviteBindWarning: string | null
 }
 
 export async function handleAuthenticatedSession(
   client: SupabaseClient,
   user: AuthUser,
-): Promise<RoleContext> {
-  await bindPendingInvites(client)
-  return resolveRoleContext(client, user.id)
+): Promise<AuthenticatedSessionResult> {
+  const inviteBindWarning = await bindPendingInvites(client)
+  const roleContext = await resolveRoleContext(client, user.id)
+  return { roleContext, inviteBindWarning }
 }
 
 export type AuthRuntimeOptions = {
@@ -91,6 +108,7 @@ function useAuthState(runtime: AuthRuntimeOptions = {}): UseAuthValue {
 
   const [user, setUser] = useState<AuthUser | null>(null)
   const [roleContext, setRoleContext] = useState<RoleContext | null>(null)
+  const [inviteBindWarning, setInviteBindWarning] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const configured = isConfigured()
 
@@ -99,6 +117,7 @@ function useAuthState(runtime: AuthRuntimeOptions = {}): UseAuthValue {
       setLoading(false)
       setUser(null)
       setRoleContext(null)
+      setInviteBindWarning(null)
       return
     }
 
@@ -115,10 +134,17 @@ function useAuthState(runtime: AuthRuntimeOptions = {}): UseAuthValue {
       setUser(nextUser)
       if (!nextUser) {
         setRoleContext(null)
+        setInviteBindWarning(null)
         return
       }
-      const ctx = await handleAuthenticatedSession(client, nextUser)
-      if (active) setRoleContext(ctx)
+      const { roleContext: ctx, inviteBindWarning: bindWarning } = await handleAuthenticatedSession(
+        client,
+        nextUser,
+      )
+      if (active) {
+        setRoleContext(ctx)
+        setInviteBindWarning(bindWarning)
+      }
     }
 
     void client.auth.getSession().then(({ data }) => {
@@ -166,6 +192,7 @@ function useAuthState(runtime: AuthRuntimeOptions = {}): UseAuthValue {
     await client.auth.signOut()
     setUser(null)
     setRoleContext(null)
+    setInviteBindWarning(null)
   }, [getClient])
 
   return useMemo(
@@ -176,8 +203,9 @@ function useAuthState(runtime: AuthRuntimeOptions = {}): UseAuthValue {
       signInWithMagicLink,
       signOut,
       roleContext,
+      inviteBindWarning,
     }),
-    [user, loading, configured, signInWithMagicLink, signOut, roleContext],
+    [user, loading, configured, signInWithMagicLink, signOut, roleContext, inviteBindWarning],
   )
 }
 

@@ -29,6 +29,13 @@ export function isSupabaseConfigured(options: { url?: string; key?: string } = {
   return Boolean(url && key)
 }
 
+let browserClientSingleton: SupabaseClient | null = null
+
+/** Reset for unit tests only. */
+export function resetBrowserClientSingleton(): void {
+  browserClientSingleton = null
+}
+
 export function createBrowserClient(options: CreateBrowserClientOptions = {}): SupabaseClient | null {
   if (options.client) return options.client
 
@@ -36,7 +43,10 @@ export function createBrowserClient(options: CreateBrowserClientOptions = {}): S
   const key = options.key ?? import.meta.env.VITE_SUPABASE_ANON_KEY
   if (!url || !key) return null
 
-  return createClient(url, key)
+  if (!browserClientSingleton) {
+    browserClientSingleton = createClient(url, key)
+  }
+  return browserClientSingleton
 }
 
 export function createSyncClient(options: CreateSyncClientOptions = {}): SupabaseRpcClient | null {

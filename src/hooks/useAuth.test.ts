@@ -49,6 +49,13 @@ describe('bindPendingInvites', () => {
     await bindPendingInvites(client)
     expect(client.rpc).toHaveBeenCalledWith('bind_pending_invites')
   })
+
+  it('returns error message when RPC fails', async () => {
+    const client = mockClient({
+      rpc: vi.fn().mockResolvedValue({ data: null, error: { message: 'rpc failed' } }),
+    } as Partial<SupabaseClient>)
+    await expect(bindPendingInvites(client)).resolves.toBe('rpc failed')
+  })
 })
 
 describe('resolveRoleContext', () => {
@@ -67,8 +74,9 @@ describe('resolveRoleContext', () => {
     } as Partial<SupabaseClient>)
 
     const ctx = await resolveRoleContext(client, 'user-1')
-    expect(ctx.focusOwnerId).toBe('user-1')
-    expect(ctx.focusRole).toBe('player')
+    expect(ctx.userId).toBe('user-1')
+    expect(ctx.mode).toBe('player')
+    expect(ctx.focusedTrackerOwnerId).toBe('user-1')
     expect(ctx.viewerOwnerIds).toEqual(['other-owner'])
   })
 })
@@ -88,10 +96,11 @@ describe('handleAuthenticatedSession', () => {
     } as Partial<SupabaseClient>)
     const user: AuthUser = { id: 'user-abc', email: 'a@b.c' }
 
-    const ctx = await handleAuthenticatedSession(client, user)
+    const { roleContext: ctx, inviteBindWarning } = await handleAuthenticatedSession(client, user)
     expect(client.rpc).toHaveBeenCalledWith('bind_pending_invites')
-    expect(ctx.focusRole).toBe('player')
-    expect(ctx.focusOwnerId).toBe('user-abc')
+    expect(inviteBindWarning).toBeNull()
+    expect(ctx.mode).toBe('player')
+    expect(ctx.focusedTrackerOwnerId).toBe('user-abc')
   })
 })
 
@@ -104,6 +113,38 @@ describe('useAuth', () => {
     await waitFor(() => expect(result.current.loading).toBe(false))
     expect(result.current.configured).toBe(false)
     expect(result.current.user).toBeNull()
+  })
+
+  it('surfaces inviteBindWarning when bind RPC fails on session', async () => {
+    const user = { id: 'user-x', email: 'x@y.z', app_metadata: {}, user_metadata: {}, aud: 'x', created_at: '' }
+    const chain = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+    }
+    chain.eq.mockImplementation(() => ({
+      ...chain,
+      then: (resolve: (v: unknown) => void) => resolve({ data: [], error: null }),
+    }))
+    const client = mockClient({
+      auth: {
+        getSession: vi.fn().mockResolvedValue({
+          data: { session: { user } },
+          error: null,
+        }),
+        onAuthStateChange: vi.fn().mockReturnValue({
+          data: { subscription: { unsubscribe: vi.fn() } },
+        }),
+        signInWithOtp: vi.fn(),
+        signOut: vi.fn(),
+      },
+      rpc: vi.fn().mockResolvedValue({ data: null, error: { message: 'bind down' } }),
+      from: vi.fn().mockReturnValue(chain),
+    } as Partial<SupabaseClient>)
+
+    const { result } = renderHook(() => useAuth(), { wrapper: wrapper(client) })
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.inviteBindWarning).toBe('bind down')
+    expect(result.current.roleContext?.mode).toBe('player')
   })
 
   it('signInWithMagicLink calls signInWithOtp', async () => {
