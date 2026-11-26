@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useAuth } from '../../hooks/useAuth'
 import { useSessions } from '../../hooks/useSessions'
 import { useTimerContext } from '../../hooks/TimerContext'
@@ -8,6 +8,7 @@ import { thisWeekRangeUtc, todayRangeUtc } from '../../lib/time/ranges'
 import { ChronoDisplay } from './ChronoDisplay'
 import { PlayPauseButton } from './PlayPauseButton'
 import { TimerTotals } from './TimerTotals'
+import { InviteViewerForm } from '../auth/InviteViewerForm'
 
 type TimerViewProps = {
   refreshKey?: number
@@ -35,6 +36,9 @@ export function TimerView({ refreshKey = 0 }: TimerViewProps) {
   )
 
   const statusLabel = timer.isRunning ? 'en jeu' : "à l'arrêt"
+  const [showInvites, setShowInvites] = useState(false)
+  const isPlayerOnOwnTracker =
+    roleContext?.mode === 'player' && ownerId === roleContext.userId
 
   return (
     <section className="timer-view" aria-label="Minuteur WoW">
@@ -59,6 +63,20 @@ export function TimerView({ refreshKey = 0 }: TimerViewProps) {
       />
 
       <TimerTotals todayMs={todayMs} weekMs={weekMs} />
+
+      {isPlayerOnOwnTracker ? (
+        <div className="timer-view__invites">
+          <button
+            type="button"
+            className="timer-view__invites-toggle"
+            aria-expanded={showInvites}
+            onClick={() => setShowInvites((v) => !v)}
+          >
+            Viewers & invites
+          </button>
+          {showInvites ? <InviteViewerForm /> : null}
+        </div>
+      ) : null}
     </section>
   )
 }

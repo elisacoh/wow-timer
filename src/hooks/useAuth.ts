@@ -19,10 +19,14 @@ export type AuthUser = {
 export type RoleContext = {
   mode: 'player' | 'viewer'
   userId: string
-  /** Active viewer memberships (excluding own tracker). Task 10: pick focus tracker / switch UI */
+  /** Active viewer memberships (excluding own tracker). */
   viewerOwnerIds: string[]
-  /** Whose sessions the UI focuses on; V1 defaults to own tracker */
+  /** Whose sessions the UI focuses on. */
   focusedTrackerOwnerId: string
+}
+
+export function roleModeForFocus(userId: string, focusedTrackerOwnerId: string): 'player' | 'viewer' {
+  return focusedTrackerOwnerId === userId ? 'player' : 'viewer'
 }
 
 export type UseAuthValue = {
@@ -32,6 +36,8 @@ export type UseAuthValue = {
   signInWithMagicLink: (email: string) => Promise<{ error: string | null }>
   signOut: () => Promise<void>
   roleContext: RoleContext | null
+  setFocusedTrackerOwnerId: (ownerId: string) => void
+  refreshTrackerMemberships: () => Promise<void>
   /** Set when bind_pending_invites fails after login; non-fatal */
   inviteBindWarning: string | null
 }
@@ -107,7 +113,8 @@ function useAuthState(runtime: AuthRuntimeOptions = {}): UseAuthValue {
   const isConfigured = runtime.isConfigured ?? (() => isSupabaseConfigured())
 
   const [user, setUser] = useState<AuthUser | null>(null)
-  const [roleContext, setRoleContext] = useState<RoleContext | null>(null)
+  const [viewerOwnerIds, setViewerOwnerIds] = useState<string[]>([])
+  const [focusedTrackerOwnerId, setFocusedTrackerOwnerId] = useState('')
   const [inviteBindWarning, setInviteBindWarning] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const configured = isConfigured()
@@ -116,7 +123,8 @@ function useAuthState(runtime: AuthRuntimeOptions = {}): UseAuthValue {
     if (!configured) {
       setLoading(false)
       setUser(null)
-      setRoleContext(null)
+      setViewerOwnerIds([])
+      setFocusedTrackerOwnerId('')
       setInviteBindWarning(null)
       return
     }
@@ -133,7 +141,8 @@ function useAuthState(runtime: AuthRuntimeOptions = {}): UseAuthValue {
       if (!active) return
       setUser(nextUser)
       if (!nextUser) {
-        setRoleContext(null)
+        setViewerOwnerIds([])
+        setFocusedTrackerOwnerId('')
         setInviteBindWarning(null)
         return
       }
@@ -142,7 +151,8 @@ function useAuthState(runtime: AuthRuntimeOptions = {}): UseAuthValue {
         nextUser,
       )
       if (active) {
-        setRoleContext(ctx)
+        setViewerOwnerIds(ctx.viewerOwnerIds)
+        setFocusedTrackerOwnerId(ctx.focusedTrackerOwnerId)
         setInviteBindWarning(bindWarning)
       }
     }
@@ -191,9 +201,32 @@ function useAuthState(runtime: AuthRuntimeOptions = {}): UseAuthValue {
     if (!client) return
     await client.auth.signOut()
     setUser(null)
-    setRoleContext(null)
+    setViewerOwnerIds([])
+    setFocusedTrackerOwnerId('')
     setInviteBindWarning(null)
   }, [getClient])
+
+  const refreshTrackerMemberships = useCallback(async () => {
+    const client = getClient()
+    if (!client || !user) return
+    const ctx = await resolveRoleContext(client, user.id)
+    setViewerOwnerIds(ctx.viewerOwnerIds)
+  }, [getClient, user])
+
+  const setFocusedTrackerOwnerIdStable = useCallback((ownerId: string) => {
+    setFocusedTrackerOwnerId(ownerId)
+  }, [])
+
+  const roleContext: RoleContext | null = useMemo(() => {
+    if (!user) return null
+    const focus = focusedTrackerOwnerId || user.id
+    return {
+      userId: user.id,
+      viewerOwnerIds,
+      focusedTrackerOwnerId: focus,
+      mode: roleModeForFocus(user.id, focus),
+    }
+  }, [user, viewerOwnerIds, focusedTrackerOwnerId])
 
   return useMemo(
     () => ({
@@ -203,9 +236,21 @@ function useAuthState(runtime: AuthRuntimeOptions = {}): UseAuthValue {
       signInWithMagicLink,
       signOut,
       roleContext,
+      setFocusedTrackerOwnerId: setFocusedTrackerOwnerIdStable,
+      refreshTrackerMemberships,
       inviteBindWarning,
     }),
-    [user, loading, configured, signInWithMagicLink, signOut, roleContext, inviteBindWarning],
+    [
+      user,
+      loading,
+      configured,
+      signInWithMagicLink,
+      signOut,
+      roleContext,
+      setFocusedTrackerOwnerIdStable,
+      refreshTrackerMemberships,
+      inviteBindWarning,
+    ],
   )
 }
 

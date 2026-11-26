@@ -7,6 +7,7 @@ import {
   bindPendingInvites,
   handleAuthenticatedSession,
   resolveRoleContext,
+  roleModeForFocus,
   useAuth,
   type AuthUser,
 } from './useAuth'
@@ -55,6 +56,13 @@ describe('bindPendingInvites', () => {
       rpc: vi.fn().mockResolvedValue({ data: null, error: { message: 'rpc failed' } }),
     } as unknown as Partial<SupabaseClient>)
     await expect(bindPendingInvites(client)).resolves.toBe('rpc failed')
+  })
+})
+
+describe('roleModeForFocus', () => {
+  it('is viewer when focusing another owner tracker', () => {
+    expect(roleModeForFocus('me', 'other')).toBe('viewer')
+    expect(roleModeForFocus('me', 'me')).toBe('player')
   })
 })
 
