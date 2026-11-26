@@ -52,12 +52,51 @@ export function computeViewerStale(
   return now - health.disconnectedAt >= REALTIME_STALE_MS
 }
 
-export async function mergeRealtimeRecord(record: unknown): Promise<Session | null> {
-  if (!isRpcSessionRow(record)) return null
-  const session = mapSessionFromRow(record)
+export type MergeRealtimeResult = { kind: 'updated'; session: Session } | { kind: 'removed'; id: string }
+
+export async function applyRealtimeRecordToIdb(
+  record: unknown,
+  db: Awaited<ReturnType<typeof getDb>>,
+): Promise<MergeRealtimeResult | null> {
+  if (!record || typeof record !== 'object') return null
+  const partial = record as Record<string, unknown>
+  const id = typeof partial.id === 'string' ? partial.id : null
+  if (!id) return null
+
+  if (isRpcSessionRow(record)) {
+    const session = mapSessionFromRow(record)
+    await db.put('sessions', session)
+    return { kind: 'updated', session }
+  }
+
+  const existing = await db.get('sessions', id)
+  const deletedAt =
+    typeof partial.deleted_at === 'string'
+      ? partial.deleted_at
+      : new Date().toISOString()
+
+  if (existing) {
+    const tombstone: Session = {
+      ...existing,
+      deletedAt,
+      updatedAt: deletedAt,
+    }
+    await db.put('sessions', tombstone)
+    return { kind: 'updated', session: tombstone }
+  }
+
+  await db.delete('sessions', id)
+  return { kind: 'removed', id }
+}
+
+/** Merge or tombstone/delete in IDB; returns whether local store changed. */
+export async function mergeRealtimeRecord(record: unknown): Promise<boolean> {
+  if (!record || typeof record !== 'object') return false
+  const id = (record as Record<string, unknown>).id
+  if (typeof id !== 'string') return false
   const db = await getDb()
-  await db.put('sessions', session)
-  return session
+  const result = await applyRealtimeRecordToIdb(record, db)
+  return result !== null
 }
 
 export type RunFullSyncOptions = {
@@ -95,7 +134,7 @@ export type SessionsRealtimeDeps = {
   getSyncClient: () => SupabaseRpcClient | null
   isConfigured: () => boolean
   runSync: (opts: RunFullSyncOptions) => Promise<void>
-  mergeRecord: (record: unknown) => Promise<Session | null>
+  mergeRecord: (record: unknown) => Promise<boolean>
   attachLifecycle: (reconcile: () => void) => () => void
 }
 
@@ -124,7 +163,7 @@ function setChannelHealth(
 }
 
 function handleRealtimeSubscribeStatus(
-  ownerId: string,
+  _ownerId: string,
   status: string,
   reconcile: () => void,
 ): void {
@@ -169,8 +208,8 @@ function createOwnerChannel(
       (payload) => {
         const record =
           payload.eventType === 'DELETE' ? payload.old : payload.new
-        void deps.mergeRecord(record).then((session) => {
-          if (session) notify()
+        void deps.mergeRecord(record).then((changed) => {
+          if (changed) notify()
         })
       },
     )
