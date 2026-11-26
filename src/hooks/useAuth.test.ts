@@ -53,7 +53,7 @@ describe('bindPendingInvites', () => {
   it('returns error message when RPC fails', async () => {
     const client = mockClient({
       rpc: vi.fn().mockResolvedValue({ data: null, error: { message: 'rpc failed' } }),
-    } as Partial<SupabaseClient>)
+    } as unknown as Partial<SupabaseClient>)
     await expect(bindPendingInvites(client)).resolves.toBe('rpc failed')
   })
 })
@@ -71,7 +71,7 @@ describe('resolveRoleContext', () => {
     }))
     const client = mockClient({
       from: vi.fn().mockReturnValue(chain),
-    } as Partial<SupabaseClient>)
+    } as unknown as Partial<SupabaseClient>)
 
     const ctx = await resolveRoleContext(client, 'user-1')
     expect(ctx.userId).toBe('user-1')
@@ -93,7 +93,7 @@ describe('handleAuthenticatedSession', () => {
     }))
     const client = mockClient({
       from: vi.fn().mockReturnValue(chain),
-    } as Partial<SupabaseClient>)
+    } as unknown as Partial<SupabaseClient>)
     const user: AuthUser = { id: 'user-abc', email: 'a@b.c' }
 
     const { roleContext: ctx, inviteBindWarning } = await handleAuthenticatedSession(client, user)
@@ -139,7 +139,7 @@ describe('useAuth', () => {
       },
       rpc: vi.fn().mockResolvedValue({ data: null, error: { message: 'bind down' } }),
       from: vi.fn().mockReturnValue(chain),
-    } as Partial<SupabaseClient>)
+    } as unknown as Partial<SupabaseClient>)
 
     const { result } = renderHook(() => useAuth(), { wrapper: wrapper(client) })
     await waitFor(() => expect(result.current.loading).toBe(false))

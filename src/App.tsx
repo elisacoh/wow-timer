@@ -1,3 +1,4 @@
+import { AppShell } from './components/layout/AppShell'
 import { AuthPage } from './pages/AuthPage'
 import { useAuth } from './hooks/useAuth'
 
@@ -16,11 +17,7 @@ function App() {
     return <AuthPage />
   }
 
-  return (
-    <main className="app">
-      <h1 className="app__title">WoW Timer</h1>
-    </main>
-  )
+  return <AppShell />
 }
 
 export default App

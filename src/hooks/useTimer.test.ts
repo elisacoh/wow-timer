@@ -1,0 +1,104 @@
+import { act, renderHook } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Session } from '../lib/session/types'
+import {
+  computeElapsedMs,
+  formatChrono,
+  useTimer,
+  type UseTimerDeps,
+} from './useTimer'
+
+describe('computeElapsedMs', () => {
+  it('derives elapsed from startedAt wall clock, not accumulated ticks', () => {
+    const started = '2026-01-01T10:00:00.000Z'
+    const t0 = new Date(started).getTime()
+    expect(computeElapsedMs(null, t0)).toBe(0)
+    expect(computeElapsedMs(started, t0)).toBe(0)
+    expect(computeElapsedMs(started, t0 + 5_000)).toBe(5_000)
+    // Single jump — no per-second accumulation required
+    expect(computeElapsedMs(started, t0 + 123_456)).toBe(123_456)
+  })
+})
+
+describe('formatChrono', () => {
+  it('formats HH:MM:SS', () => {
+    expect(formatChrono(0)).toBe('00:00:00')
+    expect(formatChrono(3_661_000)).toBe('01:01:01')
+  })
+})
+
+function activeSession(startedAt: string): Session {
+  return {
+    id: 'sess-1',
+    userId: 'user-1',
+    startedAt,
+    endedAt: null,
+    createdAt: startedAt,
+    updatedAt: startedAt,
+    deletedAt: null,
+    version: 0,
+    needsReview: false,
+  }
+}
+
+describe('useTimer elapsed tick', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T10:00:00.000Z'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('updates elapsed when clock advances', async () => {
+    const startedAt = '2026-01-01T10:00:00.000Z'
+    const deps: UseTimerDeps = {
+      findActiveSession: vi.fn().mockResolvedValue(activeSession(startedAt)),
+      enqueueStart: vi.fn(),
+      enqueueStop: vi.fn(),
+    }
+
+    const { result } = renderHook(() =>
+      useTimer({ ownerId: 'user-1', canControl: true, deps }),
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(result.current.isRunning).toBe(true)
+    expect(result.current.elapsedMs).toBe(0)
+
+    await act(async () => {
+      vi.advanceTimersByTime(9_000)
+    })
+
+    expect(result.current.elapsedMs).toBe(9_000)
+    expect(result.current.startedAt).toBe(startedAt)
+  })
+
+  it('play/pause are no-ops when canControl is false', async () => {
+    const deps: UseTimerDeps = {
+      findActiveSession: vi.fn().mockResolvedValue(undefined),
+      enqueueStart: vi.fn(),
+      enqueueStop: vi.fn(),
+    }
+
+    const { result } = renderHook(() =>
+      useTimer({ ownerId: 'user-1', canControl: false, deps }),
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(result.current.isRunning).toBe(false)
+
+    await act(async () => {
+      await result.current.play()
+      await result.current.pause()
+    })
+
+    expect(deps.enqueueStart).not.toHaveBeenCalled()
+    expect(deps.enqueueStop).not.toHaveBeenCalled()
+  })
+})
