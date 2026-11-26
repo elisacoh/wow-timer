@@ -329,9 +329,23 @@ begin
       end if;
     end if;
 
-    insert into public.sessions (id, user_id, started_at, ended_at)
-    values (p_id, v_uid, p_started_at, p_ended_at)
-    returning * into v_row;
+    begin
+      insert into public.sessions (id, user_id, started_at, ended_at)
+      values (p_id, v_uid, p_started_at, p_ended_at)
+      returning * into v_row;
+    exception
+      when unique_violation then
+        if p_ended_at is null then
+          select * into v_active
+          from public.sessions
+          where user_id = v_uid
+            and ended_at is null
+            and deleted_at is null
+          limit 1;
+          return v_active;
+        end if;
+        raise;
+    end;
   end if;
 
   select exists (
@@ -525,22 +539,20 @@ $$;
 alter table public.sessions enable row level security;
 alter table public.tracker_members enable row level security;
 
-create policy sessions_owner_all on public.sessions
-for all
+create policy sessions_owner_select on public.sessions
+for select
 to authenticated
-using (user_id = auth.uid())
-with check (user_id = auth.uid());
+using (user_id = auth.uid());
 
 create policy sessions_viewer_select on public.sessions
 for select
 to authenticated
 using (public.is_viewer_of(user_id));
 
-create policy tracker_members_owner_all on public.tracker_members
-for all
+create policy tracker_members_owner_select on public.tracker_members
+for select
 to authenticated
-using (tracker_owner_id = auth.uid())
-with check (tracker_owner_id = auth.uid());
+using (tracker_owner_id = auth.uid());
 
 create policy tracker_members_member_select on public.tracker_members
 for select
@@ -553,8 +565,11 @@ using (member_user_id = auth.uid());
 
 grant usage on schema public to authenticated;
 
-grant select, insert, update, delete on public.sessions to authenticated;
-grant select, insert, update, delete on public.tracker_members to authenticated;
+grant select on public.sessions to authenticated;
+grant select on public.tracker_members to authenticated;
+
+revoke insert, update, delete on public.sessions from authenticated, anon;
+revoke insert, update, delete on public.tracker_members from authenticated, anon;
 
 grant execute on function public.start_session(uuid, timestamptz) to authenticated;
 grant execute on function public.stop_session(uuid, timestamptz, int) to authenticated;
