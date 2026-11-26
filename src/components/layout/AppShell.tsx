@@ -39,7 +39,10 @@ export function AppShell() {
   const ownerId = roleContext?.focusedTrackerOwnerId ?? ''
   const canControl = roleContext?.mode === 'player'
 
-  const { status, refresh: refreshSync } = useSyncStatus()
+  const { status, viewerDataStale, refresh: refreshSync } = useSyncStatus({
+    ownerId,
+    isViewer: roleContext?.mode === 'viewer',
+  })
   const [sessionBump, setSessionBump] = useState(0)
   const onTimerMutation = () => {
     void refreshSync()
@@ -52,7 +55,7 @@ export function AppShell() {
       <header className="app-shell__header">
         <h1 className="app-shell__title">WoW Timer</h1>
         <div className="app-shell__header-actions">
-          <SyncBadge status={status} />
+          <SyncBadge status={status} dataMayBeStale={viewerDataStale} />
           <button type="button" className="app-shell__sign-out" onClick={() => void signOut()}>
             Déconnexion
           </button>

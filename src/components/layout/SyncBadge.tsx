@@ -9,12 +9,14 @@ const LABELS: Record<SyncStatus, string> = {
 
 type SyncBadgeProps = {
   status: SyncStatus
+  dataMayBeStale?: boolean
 }
 
-export function SyncBadge({ status }: SyncBadgeProps) {
+export function SyncBadge({ status, dataMayBeStale }: SyncBadgeProps) {
   return (
     <span className={`sync-badge sync-badge--${status}`} role="status">
       {LABELS[status]}
+      {dataMayBeStale ? ' · données peut-être dépassées' : ''}
     </span>
   )
 }
