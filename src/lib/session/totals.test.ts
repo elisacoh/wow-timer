@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Session } from './types'
-import { cellFillRatio, totalMsForRange } from './totals'
+import { cellFillRatio, cellFillRatioAll, totalMsForRange } from './totals'
 
 function session(partial: Partial<Session> & Pick<Session, 'startedAt'>): Session {
   return {
@@ -43,6 +43,35 @@ describe('cellFillRatio', () => {
 
     expect(cellFillRatio(s, '2024-01-15', 10, nowMs)).toBeCloseTo(0.5, 5)
     expect(cellFillRatio(s, '2024-01-15', 11, nowMs)).toBe(0)
+  })
+})
+
+describe('cellFillRatioAll', () => {
+  it('unions overlaps in one hour cell instead of stacking', () => {
+    const nowMs = Date.UTC(2024, 0, 15, 12)
+    const sessions = [
+      session({
+        id: 'a',
+        startedAt: '2024-01-15T08:00:00.000Z', // 10:00 Jerusalem
+        endedAt: '2024-01-15T08:45:00.000Z',
+      }),
+      session({
+        id: 'b',
+        startedAt: '2024-01-15T08:30:00.000Z',
+        endedAt: '2024-01-15T09:00:00.000Z',
+      }),
+    ]
+    expect(cellFillRatioAll(sessions, '2024-01-15', 10, nowMs)).toBeCloseTo(1, 5)
+  })
+
+  it('counts midnight-crossing session in the late-evening cell only', () => {
+    const nowMs = Date.UTC(2024, 0, 15, 12)
+    const s = session({
+      startedAt: '2024-01-14T21:30:00.000Z',
+      endedAt: '2024-01-14T22:30:00.000Z',
+    })
+    expect(cellFillRatioAll([s], '2024-01-14', 23, nowMs)).toBeCloseTo(0.5, 5)
+    expect(cellFillRatioAll([s], '2024-01-15', 0, nowMs)).toBeCloseTo(0.5, 5)
   })
 })
 

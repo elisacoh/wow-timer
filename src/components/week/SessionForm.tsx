@@ -4,6 +4,7 @@ import {
   jerusalemDateTimeToIso,
 } from '../../lib/session/daySessions'
 import { softDeleteSessionMutation, upsertSessionMutation } from '../../lib/session/mutations'
+import { resolveEndedAtForUpsert } from '../../lib/session/sessionFormSave'
 import type { Session } from '../../lib/session/types'
 
 type SessionFormProps = {
@@ -18,9 +19,12 @@ export function SessionForm({ session, dayKey, ownerId, onDone, onCancel }: Sess
   const initialStart = session
     ? isoToJerusalemDateTime(session.startedAt)
     : { date: dayKey, time: '12:00' }
+  const isNewSession = !session
   const initialEnd = session?.endedAt
     ? isoToJerusalemDateTime(session.endedAt)
-    : { date: dayKey, time: '13:00' }
+    : isNewSession
+      ? { date: dayKey, time: '13:00' }
+      : { date: '', time: '' }
 
   const [startDate, setStartDate] = useState(initialStart.date)
   const [startTime, setStartTime] = useState(initialStart.time)
@@ -32,8 +36,17 @@ export function SessionForm({ session, dayKey, ownerId, onDone, onCancel }: Sess
   const save = async () => {
     setError(null)
     const startedAt = jerusalemDateTimeToIso(startDate, startTime)
-    const endedAt = jerusalemDateTimeToIso(endDate, endTime)
-    if (new Date(endedAt).getTime() < new Date(startedAt).getTime()) {
+    const endedResolved = resolveEndedAtForUpsert({
+      endDate,
+      endTime,
+      isNewSession,
+    })
+    if (!endedResolved.ok) {
+      setError(endedResolved.error)
+      return
+    }
+    const { endedAt } = endedResolved
+    if (endedAt !== null && new Date(endedAt).getTime() < new Date(startedAt).getTime()) {
       setError('La fin doit être après le début.')
       return
     }
@@ -91,18 +104,18 @@ export function SessionForm({ session, dayKey, ownerId, onDone, onCancel }: Sess
         />
       </fieldset>
       <fieldset className="session-form__fieldset">
-        <legend>Fin (Jerusalem)</legend>
+        <legend>Fin (Jerusalem){!isNewSession && !session.endedAt ? ' — vide = en cours' : ''}</legend>
         <input
           type="date"
           value={endDate}
           onChange={(e) => setEndDate(e.target.value)}
-          required
+          required={isNewSession || Boolean(session?.endedAt)}
         />
         <input
           type="time"
           value={endTime}
           onChange={(e) => setEndTime(e.target.value)}
-          required
+          required={isNewSession || Boolean(session?.endedAt)}
         />
       </fieldset>
       {error ? (
