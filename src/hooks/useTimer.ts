@@ -7,6 +7,7 @@ import {
   type StopSessionPayload,
 } from '../lib/idb/queue'
 import { createSyncClient } from '../lib/supabase/client'
+import { watchSessionsRealtime } from '../lib/supabase/realtime'
 import type { Session } from '../lib/session/types'
 import { formatChrono } from '../lib/format/duration'
 
@@ -110,6 +111,13 @@ export function useTimer({
   useEffect(() => {
     void reload()
   }, [reload])
+
+  useEffect(() => {
+    if (!ownerId) return
+    return watchSessionsRealtime(ownerId, () => {
+      void reload()
+    })
+  }, [ownerId, reload])
 
   const isRunning = activeSession !== null
   const startedAt = activeSession?.startedAt ?? null

@@ -70,6 +70,7 @@ export interface QueueDeps {
   putMutation(m: Mutation): Promise<void>
   putSession(s: Session): Promise<void>
   getSession(id: string): Promise<Session | undefined>
+  deleteSession(id: string): Promise<void>
   setSyncStatus(status: SyncStatus): Promise<void>
   getSessions(): Map<string, Session>
 }
@@ -92,6 +93,9 @@ export async function createIdbQueueDeps(): Promise<QueueDeps> {
     async getSession(id) {
       const s = await db.get('sessions', id)
       return s ?? undefined
+    },
+    async deleteSession(id) {
+      await db.delete('sessions', id)
     },
     async setSyncStatus(status) {
       await db.put('meta', status, 'syncStatus')
@@ -120,7 +124,7 @@ function optimisticSessionFromMutation(m: Mutation, existing?: Session): Session
         createdAt: existing?.createdAt ?? p.startedAt,
         updatedAt: ts,
         deletedAt: null,
-        version: existing?.version ?? 0,
+        version: existing?.version ?? 1,
         needsReview: false,
       }
     }
@@ -238,13 +242,79 @@ async function applyRpcSession(deps: QueueDeps, data: unknown): Promise<Session 
   return session
 }
 
+function isTransientRpcError(message: string): boolean {
+  const m = message.toLowerCase()
+  return (
+    m.includes('failed to fetch') ||
+    m.includes('network') ||
+    m.includes('timeout') ||
+    m.includes('connection') ||
+    m.includes('econnreset') ||
+    m.includes('fetch error')
+  )
+}
+
+async function refreshMutationVersionFromLocal(m: Mutation, deps: QueueDeps): Promise<Mutation> {
+  const local = await deps.getSession(sessionIdFromMutation(m))
+  if (!local) return m
+  switch (m.type) {
+    case 'stop_session': {
+      const p = m.payload as StopSessionPayload
+      return { ...m, payload: { ...p, version: local.version } }
+    }
+    case 'soft_delete_session': {
+      const p = m.payload as SoftDeleteSessionPayload
+      return { ...m, payload: { ...p, version: local.version } }
+    }
+    case 'upsert_session': {
+      const p = m.payload as UpsertSessionPayload
+      if (p.version !== undefined) {
+        return { ...m, payload: { ...p, version: local.version } }
+      }
+      return m
+    }
+    default:
+      return m
+  }
+}
+
+async function remapPendingMutationsSessionId(
+  deps: QueueDeps,
+  fromId: string,
+  toId: string,
+): Promise<void> {
+  const pending = await deps.listPendingMutations()
+  for (const m of pending) {
+    if (sessionIdFromMutation(m) !== fromId) continue
+    const payload = m.payload as { sessionId: string }
+    await deps.putMutation({
+      ...m,
+      payload: { ...payload, sessionId: toId } as MutationPayload,
+    })
+  }
+}
+
+async function resolveStartSessionJoin(
+  deps: QueueDeps,
+  mutation: Mutation,
+  canonical: Session,
+): Promise<void> {
+  if (mutation.type !== 'start_session') return
+  const optimisticId = (mutation.payload as StartSessionPayload).sessionId
+  if (optimisticId === canonical.id) return
+  await deps.deleteSession(optimisticId)
+  await remapPendingMutationsSessionId(deps, optimisticId, canonical.id)
+}
+
+let flushInFlight: Promise<SyncResult> | null = null
+
 export async function flushQueueWithDeps(
   client: SupabaseRpcClient,
   deps: QueueDeps,
 ): Promise<SyncResult> {
   await deps.setSyncStatus('syncing')
-  const pending = await deps.listPendingMutations()
-  if (pending.length === 0) {
+  const initialPending = await deps.listPendingMutations()
+  if (initialPending.length === 0) {
     await deps.setSyncStatus('synced')
     return { status: 'synced', applied: 0 }
   }
@@ -252,26 +322,43 @@ export async function flushQueueWithDeps(
   let applied = 0
   const needsReviewSessionIds: string[] = []
 
-  for (const mutation of pending) {
-    const { fn, args } = rpcArgsForMutation(mutation)
+  while (true) {
+    const pending = await deps.listPendingMutations()
+    const mutation = pending[0]
+    if (!mutation) break
+    const effective = await refreshMutationVersionFromLocal(mutation, deps)
+    const { fn, args } = rpcArgsForMutation(effective)
     const { data, error } = await client.rpc(fn, args)
 
     if (error) {
-      await deps.setSyncStatus('offline')
-      return { status: 'offline', applied }
+      if (isTransientRpcError(error.message)) {
+        await deps.setSyncStatus('offline')
+        return { status: 'offline', applied }
+      }
+      await deps.putMutation({ ...mutation, status: 'acked' })
+      applied += 1
+      continue
     }
 
     if (!isRpcSessionRow(data)) {
-      break
+      await deps.putMutation({ ...mutation, status: 'acked' })
+      applied += 1
+      continue
     }
 
     const session = await applyRpcSession(deps, data)
     if (!session) {
-      break
+      await deps.putMutation({ ...mutation, status: 'acked' })
+      applied += 1
+      continue
     }
+
+    await resolveStartSessionJoin(deps, mutation, session)
 
     if (session.needsReview) {
       needsReviewSessionIds.push(session.id)
+      await deps.putMutation({ ...mutation, status: 'acked' })
+      applied += 1
       continue
     }
 
@@ -291,7 +378,15 @@ export async function flushQueueWithDeps(
 }
 
 export async function flushQueue(client: SupabaseRpcClient): Promise<SyncResult> {
-  return flushQueueWithDeps(client, await createIdbQueueDeps())
+  if (flushInFlight) return flushInFlight
+  flushInFlight = (async () => {
+    try {
+      return await flushQueueWithDeps(client, await createIdbQueueDeps())
+    } finally {
+      flushInFlight = null
+    }
+  })()
+  return flushInFlight
 }
 
 export async function getStoredSyncStatus(): Promise<SyncStatus> {

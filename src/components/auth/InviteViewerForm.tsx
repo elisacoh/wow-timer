@@ -73,7 +73,9 @@ export function InviteViewerForm() {
       return
     }
     setEmail('')
-    setNotice('Invitation envoyée.')
+    setNotice(
+      'Invitation enregistrée. Le viewer doit ouvrir l’app et se connecter avec ce même email (lien magique).',
+    )
     await reload()
     await refreshTrackerMemberships()
   }

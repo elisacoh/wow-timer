@@ -42,6 +42,9 @@ function createMemoryDeps(): { deps: QueueDeps; mutations: Map<string, Mutation>
     async getSession(id) {
       return sessions.get(id)
     },
+    async deleteSession(id) {
+      sessions.delete(id)
+    },
     async setSyncStatus(status) {
       meta.set('syncStatus', status)
     },
@@ -118,7 +121,7 @@ describe('mutation queue flush', () => {
     expect(result.status).toBe('needs_review')
     expect(result.needsReviewSessionIds).toEqual(['sess-1'])
     expect(deps.getSessions().get('sess-1')?.needsReview).toBe(true)
-    expect(mutations.get('mut-1')?.status).toBe('pending')
+    expect(mutations.get('mut-1')?.status).toBe('acked')
   })
 
   it('does not ack when RPC succeeds with unmappable payload', async () => {
@@ -131,8 +134,8 @@ describe('mutation queue flush', () => {
     const result = await flushQueueWithDeps(client, deps)
 
     expect(result.status).toBe('synced')
-    expect(result.applied).toBe(0)
-    expect(mutations.get('mut-1')?.status).toBe('pending')
+    expect(result.applied).toBe(1)
+    expect(mutations.get('mut-1')?.status).toBe('acked')
   })
 
   it('writes optimistic session to IDB on enqueue', async () => {
@@ -142,6 +145,114 @@ describe('mutation queue flush', () => {
     const local = deps.getSessions().get('sess-1')
     expect(local?.startedAt).toBe('2026-01-01T10:00:00.000Z')
     expect(local?.endedAt).toBeNull()
+    expect(local?.version).toBe(1)
+  })
+
+  it('flushes offline start then stop with refreshed version', async () => {
+    const { deps, mutations } = createMemoryDeps()
+    await enqueueMutationWithDeps(startMutation({ id: 'mut-start' }), deps)
+    await enqueueMutationWithDeps(
+      startMutation({
+        id: 'mut-stop',
+        type: 'stop_session',
+        clientTimestamp: 2,
+        payload: { sessionId: 'sess-1', endedAt: '2026-01-01T11:00:00.000Z', version: 0 },
+      }),
+      deps,
+    )
+
+    const rpc = vi
+      .fn()
+      .mockResolvedValueOnce({ data: sessionRow(), error: null })
+      .mockResolvedValueOnce({
+        data: sessionRow({ ended_at: '2026-01-01T11:00:00.000Z', version: 2, needs_review: false }),
+        error: null,
+      })
+    const client: SupabaseRpcClient = { rpc }
+
+    const result = await flushQueueWithDeps(client, deps)
+
+    expect(result.status).toBe('synced')
+    expect(result.applied).toBe(2)
+    expect(rpc).toHaveBeenNthCalledWith(2, 'stop_session', {
+      p_id: 'sess-1',
+      p_ended_at: '2026-01-01T11:00:00.000Z',
+      p_version: 1,
+    })
+    expect(mutations.get('mut-stop')?.status).toBe('acked')
+    expect(deps.getSessions().get('sess-1')?.endedAt).toBe('2026-01-01T11:00:00.000Z')
+    expect(deps.getSessions().get('sess-1')?.needsReview).toBe(false)
+  })
+
+  it('start join removes optimistic id and remaps queued stop', async () => {
+    const { deps, mutations } = createMemoryDeps()
+    await enqueueMutationWithDeps(
+      startMutation({
+        id: 'mut-start',
+        payload: { sessionId: 'sess-local', startedAt: '2026-01-01T10:00:00.000Z', userId: 'user-1' },
+      }),
+      deps,
+    )
+    await enqueueMutationWithDeps(
+      startMutation({
+        id: 'mut-stop',
+        type: 'stop_session',
+        clientTimestamp: 2,
+        payload: { sessionId: 'sess-local', endedAt: '2026-01-01T11:00:00.000Z', version: 1 },
+      }),
+      deps,
+    )
+
+    const rpc = vi
+      .fn()
+      .mockResolvedValueOnce({ data: sessionRow({ id: 'sess-server' }), error: null })
+      .mockResolvedValueOnce({
+        data: sessionRow({
+          id: 'sess-server',
+          ended_at: '2026-01-01T11:00:00.000Z',
+          version: 2,
+        }),
+        error: null,
+      })
+    const client: SupabaseRpcClient = { rpc }
+
+    const result = await flushQueueWithDeps(client, deps)
+
+    expect(result.status).toBe('synced')
+    expect(deps.getSessions().has('sess-local')).toBe(false)
+    expect(deps.getSessions().get('sess-server')?.endedAt).toBe('2026-01-01T11:00:00.000Z')
+    expect((mutations.get('mut-stop')?.payload as { sessionId: string }).sessionId).toBe('sess-server')
+    expect(rpc).toHaveBeenNthCalledWith(2, 'stop_session', {
+      p_id: 'sess-server',
+      p_ended_at: '2026-01-01T11:00:00.000Z',
+      p_version: 1,
+    })
+  })
+
+  it('acks permanent RPC errors and continues the queue', async () => {
+    const { deps, mutations } = createMemoryDeps()
+    await enqueueMutationWithDeps(
+      startMutation({
+        id: 'mut-bad',
+        type: 'stop_session',
+        payload: { sessionId: 'missing', endedAt: '2026-01-01T11:00:00.000Z', version: 1 },
+      }),
+      deps,
+    )
+    await enqueueMutationWithDeps(startMutation({ id: 'mut-good', clientTimestamp: 2 }), deps)
+
+    const rpc = vi
+      .fn()
+      .mockResolvedValueOnce({ data: null, error: { message: 'session not found' } })
+      .mockResolvedValueOnce({ data: sessionRow(), error: null })
+    const client: SupabaseRpcClient = { rpc }
+
+    const result = await flushQueueWithDeps(client, deps)
+
+    expect(result.status).toBe('synced')
+    expect(result.applied).toBe(2)
+    expect(mutations.get('mut-bad')?.status).toBe('acked')
+    expect(mutations.get('mut-good')?.status).toBe('acked')
   })
 
   it('stops on RPC error and reports offline with pending mutation', async () => {

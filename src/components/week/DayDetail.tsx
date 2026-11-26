@@ -82,10 +82,19 @@ export function DayDetail({
         <>
           <ul className="day-detail__list">
             {daySessions.map((s) => (
-              <li key={s.id} className="day-detail__item">
+              <li
+                key={s.id}
+                className={`day-detail__item${s.needsReview ? ' day-detail__item--review' : ''}`}
+              >
                 <span>
                   {formatTimeLabel(s.startedAt)} –{' '}
                   {s.endedAt ? formatTimeLabel(s.endedAt) : 'en cours'}
+                  {s.needsReview ? (
+                    <span className="day-detail__review" title="Conflit de synchro">
+                      {' '}
+                      · à revoir
+                    </span>
+                  ) : null}
                 </span>
                 <span className="day-detail__dur">{formatTotalDuration(sessionDurationMs(s, nowMs))}</span>
                 {canEdit ? (

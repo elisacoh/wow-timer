@@ -785,6 +785,17 @@ body {
   gap: 0.5rem;
 }
 
+.day-detail__item--review {
+  border-left: 3px solid var(--color-accent, #c45c26);
+  padding-left: 0.35rem;
+}
+
+.day-detail__review {
+  font-size: 0.85em;
+  color: var(--color-accent, #c45c26);
+  font-weight: 600;
+}
+
 .day-detail__item {
   display: flex;
   flex-wrap: wrap;

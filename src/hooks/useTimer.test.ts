@@ -1,5 +1,27 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const realtimeUpdated = vi.hoisted(() => {
+  let handler: (() => void) | null = null
+  return {
+    setHandler: (fn: () => void) => {
+      handler = fn
+    },
+    fire: () => {
+      handler?.()
+    },
+    reset: () => {
+      handler = null
+    },
+  }
+})
+
+vi.mock('../lib/supabase/realtime', () => ({
+  watchSessionsRealtime: (_ownerId: string, onUpdated: () => void) => {
+    realtimeUpdated.setHandler(onUpdated)
+    return () => realtimeUpdated.reset()
+  },
+}))
 import type { Session } from '../lib/session/types'
 import {
   computeElapsedMs,
@@ -49,6 +71,7 @@ describe('useTimer elapsed tick', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+    realtimeUpdated.reset()
   })
 
   it('updates elapsed when clock advances', async () => {
@@ -111,6 +134,35 @@ describe('useTimer play/pause mutations', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+    realtimeUpdated.reset()
+  })
+
+  it('reloads active session when realtime notifies', async () => {
+    const startedAt = '2026-01-01T11:00:00.000Z'
+    let active: Session | undefined
+    const deps: UseTimerDeps = {
+      findActiveSession: vi.fn().mockImplementation(async () => active),
+      enqueueStart: vi.fn(),
+      enqueueStop: vi.fn(),
+    }
+
+    const { result } = renderHook(() =>
+      useTimer({ ownerId: 'user-1', canControl: false, deps }),
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(result.current.isRunning).toBe(false)
+
+    active = activeSession(startedAt)
+    await act(async () => {
+      realtimeUpdated.fire()
+      await Promise.resolve()
+    })
+
+    expect(result.current.isRunning).toBe(true)
+    expect(result.current.startedAt).toBe(startedAt)
   })
 
   it('play enqueues start, flushes, and calls onMutation', async () => {
