@@ -7,4 +7,5 @@ export interface Session {
   updatedAt: string
   deletedAt: string | null
   version: number
+  needsReview: boolean
 }

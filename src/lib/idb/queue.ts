@@ -1,0 +1,221 @@
+import { getDb } from './db'
+import { isRpcSessionRow, mapSessionFromRow, type RpcSessionRow } from '../supabase/mappers'
+import type { Session } from '../session/types'
+
+export type SyncStatus = 'synced' | 'syncing' | 'offline' | 'needs_review'
+
+export type MutationType =
+  | 'start_session'
+  | 'stop_session'
+  | 'upsert_session'
+  | 'soft_delete_session'
+
+export type MutationStatus = 'pending' | 'acked'
+
+export type StartSessionPayload = {
+  sessionId: string
+  startedAt: string
+}
+
+export type StopSessionPayload = {
+  sessionId: string
+  endedAt: string
+  version: number
+}
+
+export type UpsertSessionPayload = {
+  sessionId: string
+  startedAt: string
+  endedAt: string | null
+  version?: number
+}
+
+export type SoftDeleteSessionPayload = {
+  sessionId: string
+  version: number
+}
+
+export type MutationPayload =
+  | StartSessionPayload
+  | StopSessionPayload
+  | UpsertSessionPayload
+  | SoftDeleteSessionPayload
+
+export interface Mutation {
+  id: string
+  type: MutationType
+  payload: MutationPayload
+  clientTimestamp: number
+  status: MutationStatus
+}
+
+export type SyncResult = {
+  status: SyncStatus
+  applied: number
+  needsReviewSessionIds?: string[]
+}
+
+export type SupabaseRpcClient = {
+  rpc(
+    fn: string,
+    args: Record<string, unknown>,
+  ): Promise<{ data: unknown; error: { message: string } | null }>
+}
+
+export interface QueueDeps {
+  listPendingMutations(): Promise<Mutation[]>
+  putMutation(m: Mutation): Promise<void>
+  putSession(s: Session): Promise<void>
+  setSyncStatus(status: SyncStatus): Promise<void>
+  getSessions(): Map<string, Session>
+}
+
+export async function createIdbQueueDeps(): Promise<QueueDeps> {
+  const db = await getDb()
+  return {
+    async listPendingMutations() {
+      const all = await db.getAll('mutations')
+      return all
+        .filter((m) => m.status === 'pending')
+        .sort((a, b) => a.clientTimestamp - b.clientTimestamp)
+    },
+    async putMutation(m) {
+      await db.put('mutations', m)
+    },
+    async putSession(s) {
+      await db.put('sessions', s)
+    },
+    async setSyncStatus(status) {
+      await db.put('meta', status, 'syncStatus')
+    },
+    getSessions() {
+      throw new Error('getSessions is only for in-memory test deps')
+    },
+  }
+}
+
+export async function enqueueMutationWithDeps(m: Mutation, deps: QueueDeps): Promise<void> {
+  await deps.putMutation({ ...m, status: m.status ?? 'pending' })
+}
+
+export async function enqueueMutation(m: Mutation): Promise<void> {
+  await enqueueMutationWithDeps(m, await createIdbQueueDeps())
+}
+
+export async function applyCanonicalSessionsWithDeps(
+  sessions: Session[],
+  deps: QueueDeps,
+): Promise<void> {
+  for (const s of sessions) {
+    await deps.putSession(s)
+  }
+}
+
+export async function applyCanonicalSessions(sessions: Session[]): Promise<void> {
+  await applyCanonicalSessionsWithDeps(sessions, await createIdbQueueDeps())
+}
+
+function rpcArgsForMutation(m: Mutation): { fn: string; args: Record<string, unknown> } {
+  switch (m.type) {
+    case 'start_session': {
+      const p = m.payload as StartSessionPayload
+      return {
+        fn: 'start_session',
+        args: { p_id: p.sessionId, p_started_at: p.startedAt },
+      }
+    }
+    case 'stop_session': {
+      const p = m.payload as StopSessionPayload
+      return {
+        fn: 'stop_session',
+        args: { p_id: p.sessionId, p_ended_at: p.endedAt, p_version: p.version },
+      }
+    }
+    case 'upsert_session': {
+      const p = m.payload as UpsertSessionPayload
+      const args: Record<string, unknown> = {
+        p_id: p.sessionId,
+        p_started_at: p.startedAt,
+        p_ended_at: p.endedAt,
+      }
+      if (p.version !== undefined) {
+        args.p_version = p.version
+      }
+      return { fn: 'upsert_session', args }
+    }
+    case 'soft_delete_session': {
+      const p = m.payload as SoftDeleteSessionPayload
+      return {
+        fn: 'soft_delete_session',
+        args: { p_id: p.sessionId, p_version: p.version },
+      }
+    }
+    default: {
+      const _exhaustive: never = m.type
+      throw new Error(`unknown mutation type: ${_exhaustive}`)
+    }
+  }
+}
+
+async function applyRpcSession(deps: QueueDeps, data: unknown): Promise<Session | null> {
+  if (!isRpcSessionRow(data)) return null
+  const session = mapSessionFromRow(data as RpcSessionRow)
+  await deps.putSession(session)
+  return session
+}
+
+export async function flushQueueWithDeps(
+  client: SupabaseRpcClient,
+  deps: QueueDeps,
+): Promise<SyncResult> {
+  await deps.setSyncStatus('syncing')
+  const pending = await deps.listPendingMutations()
+  if (pending.length === 0) {
+    await deps.setSyncStatus('synced')
+    return { status: 'synced', applied: 0 }
+  }
+
+  let applied = 0
+  const needsReviewSessionIds: string[] = []
+
+  for (const mutation of pending) {
+    const { fn, args } = rpcArgsForMutation(mutation)
+    const { data, error } = await client.rpc(fn, args)
+
+    if (error) {
+      await deps.setSyncStatus('offline')
+      return { status: 'offline', applied }
+    }
+
+    const session = await applyRpcSession(deps, data)
+    if (session?.needsReview) {
+      needsReviewSessionIds.push(session.id)
+    }
+
+    await deps.putMutation({ ...mutation, status: 'acked' })
+    applied += 1
+  }
+
+  const status: SyncStatus =
+    needsReviewSessionIds.length > 0 ? 'needs_review' : 'synced'
+  await deps.setSyncStatus(status)
+
+  return {
+    status,
+    applied,
+    needsReviewSessionIds: needsReviewSessionIds.length ? needsReviewSessionIds : undefined,
+  }
+}
+
+export async function flushQueue(client: SupabaseRpcClient): Promise<SyncResult> {
+  return flushQueueWithDeps(client, await createIdbQueueDeps())
+}
+
+export async function getStoredSyncStatus(): Promise<SyncStatus> {
+  const db = await getDb()
+  const v = await db.get('meta', 'syncStatus')
+  if (v === 'synced' || v === 'syncing' || v === 'offline' || v === 'needs_review') {
+    return v
+  }
+  return 'synced'
+}

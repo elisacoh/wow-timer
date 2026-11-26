@@ -11,6 +11,7 @@ function session(partial: Partial<Session> & Pick<Session, 'startedAt'>): Sessio
     updatedAt: partial.startedAt,
     deletedAt: null,
     version: 1,
+    needsReview: false,
     ...partial,
   }
 }
