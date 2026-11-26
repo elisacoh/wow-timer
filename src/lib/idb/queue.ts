@@ -66,6 +66,7 @@ export interface QueueDeps {
   listPendingMutations(): Promise<Mutation[]>
   putMutation(m: Mutation): Promise<void>
   putSession(s: Session): Promise<void>
+  getSession(id: string): Promise<Session | undefined>
   setSyncStatus(status: SyncStatus): Promise<void>
   getSessions(): Map<string, Session>
 }
@@ -85,6 +86,10 @@ export async function createIdbQueueDeps(): Promise<QueueDeps> {
     async putSession(s) {
       await db.put('sessions', s)
     },
+    async getSession(id) {
+      const s = await db.get('sessions', id)
+      return s ?? undefined
+    },
     async setSyncStatus(status) {
       await db.put('meta', status, 'syncStatus')
     },
@@ -94,8 +99,74 @@ export async function createIdbQueueDeps(): Promise<QueueDeps> {
   }
 }
 
+function sessionIdFromMutation(m: Mutation): string {
+  return (m.payload as { sessionId: string }).sessionId
+}
+
+/** Local session snapshot so the UI can read IDB immediately before flush. */
+function optimisticSessionFromMutation(m: Mutation, existing?: Session): Session | null {
+  const ts = new Date(m.clientTimestamp).toISOString()
+  switch (m.type) {
+    case 'start_session': {
+      const p = m.payload as StartSessionPayload
+      return {
+        id: p.sessionId,
+        userId: existing?.userId ?? '',
+        startedAt: p.startedAt,
+        endedAt: null,
+        createdAt: existing?.createdAt ?? p.startedAt,
+        updatedAt: ts,
+        deletedAt: null,
+        version: existing?.version ?? 0,
+        needsReview: false,
+      }
+    }
+    case 'stop_session': {
+      const p = m.payload as StopSessionPayload
+      if (!existing) return null
+      return {
+        ...existing,
+        endedAt: p.endedAt,
+        version: p.version,
+        updatedAt: ts,
+      }
+    }
+    case 'upsert_session': {
+      const p = m.payload as UpsertSessionPayload
+      return {
+        id: p.sessionId,
+        userId: existing?.userId ?? '',
+        startedAt: p.startedAt,
+        endedAt: p.endedAt,
+        createdAt: existing?.createdAt ?? p.startedAt,
+        updatedAt: ts,
+        deletedAt: existing?.deletedAt ?? null,
+        version: p.version ?? existing?.version ?? 0,
+        needsReview: false,
+      }
+    }
+    case 'soft_delete_session': {
+      const p = m.payload as SoftDeleteSessionPayload
+      if (!existing) return null
+      return {
+        ...existing,
+        deletedAt: ts,
+        version: p.version,
+        updatedAt: ts,
+      }
+    }
+    default:
+      return null
+  }
+}
+
 export async function enqueueMutationWithDeps(m: Mutation, deps: QueueDeps): Promise<void> {
   await deps.putMutation({ ...m, status: m.status ?? 'pending' })
+  const existing = await deps.getSession(sessionIdFromMutation(m))
+  const optimistic = optimisticSessionFromMutation(m, existing)
+  if (optimistic) {
+    await deps.putSession(optimistic)
+  }
 }
 
 export async function enqueueMutation(m: Mutation): Promise<void> {
@@ -187,9 +258,18 @@ export async function flushQueueWithDeps(
       return { status: 'offline', applied }
     }
 
+    if (!isRpcSessionRow(data)) {
+      break
+    }
+
     const session = await applyRpcSession(deps, data)
-    if (session?.needsReview) {
+    if (!session) {
+      break
+    }
+
+    if (session.needsReview) {
       needsReviewSessionIds.push(session.id)
+      continue
     }
 
     await deps.putMutation({ ...mutation, status: 'acked' })

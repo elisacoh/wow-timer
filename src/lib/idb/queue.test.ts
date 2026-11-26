@@ -39,6 +39,9 @@ function createMemoryDeps(): { deps: QueueDeps; mutations: Map<string, Mutation>
     async putSession(s) {
       sessions.set(s.id, s)
     },
+    async getSession(id) {
+      return sessions.get(id)
+    },
     async setSyncStatus(status) {
       meta.set('syncStatus', status)
     },
@@ -115,7 +118,30 @@ describe('mutation queue flush', () => {
     expect(result.status).toBe('needs_review')
     expect(result.needsReviewSessionIds).toEqual(['sess-1'])
     expect(deps.getSessions().get('sess-1')?.needsReview).toBe(true)
-    expect(mutations.get('mut-1')?.status).toBe('acked')
+    expect(mutations.get('mut-1')?.status).toBe('pending')
+  })
+
+  it('does not ack when RPC succeeds with unmappable payload', async () => {
+    const { deps, mutations } = createMemoryDeps()
+    await enqueueMutationWithDeps(startMutation(), deps)
+
+    const rpc = vi.fn().mockResolvedValue({ data: { bogus: true }, error: null })
+    const client: SupabaseRpcClient = { rpc }
+
+    const result = await flushQueueWithDeps(client, deps)
+
+    expect(result.status).toBe('synced')
+    expect(result.applied).toBe(0)
+    expect(mutations.get('mut-1')?.status).toBe('pending')
+  })
+
+  it('writes optimistic session to IDB on enqueue', async () => {
+    const { deps } = createMemoryDeps()
+    await enqueueMutationWithDeps(startMutation(), deps)
+
+    const local = deps.getSessions().get('sess-1')
+    expect(local?.startedAt).toBe('2026-01-01T10:00:00.000Z')
+    expect(local?.endedAt).toBeNull()
   })
 
   it('stops on RPC error and reports offline with pending mutation', async () => {
