@@ -13,18 +13,35 @@ export function wrapSupabaseClient(client: SupabaseClient): SupabaseRpcClient {
   }
 }
 
-export type CreateSyncClientOptions = {
+export type CreateBrowserClientOptions = {
   url?: string
   key?: string
-  client?: SupabaseRpcClient
+  client?: SupabaseClient
 }
 
-export function createSyncClient(options: CreateSyncClientOptions = {}): SupabaseRpcClient | null {
+export type CreateSyncClientOptions = CreateBrowserClientOptions & {
+  rpcClient?: SupabaseRpcClient
+}
+
+export function isSupabaseConfigured(options: { url?: string; key?: string } = {}): boolean {
+  const url = options.url ?? import.meta.env.VITE_SUPABASE_URL
+  const key = options.key ?? import.meta.env.VITE_SUPABASE_ANON_KEY
+  return Boolean(url && key)
+}
+
+export function createBrowserClient(options: CreateBrowserClientOptions = {}): SupabaseClient | null {
   if (options.client) return options.client
 
   const url = options.url ?? import.meta.env.VITE_SUPABASE_URL
   const key = options.key ?? import.meta.env.VITE_SUPABASE_ANON_KEY
   if (!url || !key) return null
 
-  return wrapSupabaseClient(createClient(url, key))
+  return createClient(url, key)
+}
+
+export function createSyncClient(options: CreateSyncClientOptions = {}): SupabaseRpcClient | null {
+  if (options.rpcClient) return options.rpcClient
+  const browser = createBrowserClient(options)
+  if (!browser) return null
+  return wrapSupabaseClient(browser)
 }
