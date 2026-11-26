@@ -15,6 +15,8 @@ export type MutationStatus = 'pending' | 'acked'
 export type StartSessionPayload = {
   sessionId: string
   startedAt: string
+  /** Owner tracker id (auth user for Player). Used for optimistic IDB row. */
+  userId?: string
 }
 
 export type StopSessionPayload = {
@@ -111,7 +113,7 @@ function optimisticSessionFromMutation(m: Mutation, existing?: Session): Session
       const p = m.payload as StartSessionPayload
       return {
         id: p.sessionId,
-        userId: existing?.userId ?? '',
+        userId: p.userId ?? existing?.userId ?? '',
         startedAt: p.startedAt,
         endedAt: null,
         createdAt: existing?.createdAt ?? p.startedAt,

@@ -159,6 +159,23 @@ describe('mutation queue flush', () => {
   })
 })
 
+describe('enqueueMutation optimistic session', () => {
+  it('start_session sets userId from payload when no existing row', async () => {
+    const { deps } = createMemoryDeps()
+    await enqueueMutationWithDeps(
+      startMutation({
+        payload: {
+          sessionId: 'sess-new',
+          startedAt: '2026-01-01T10:00:00.000Z',
+          userId: 'owner-1',
+        },
+      }),
+      deps,
+    )
+    expect(deps.getSessions().get('sess-new')?.userId).toBe('owner-1')
+  })
+})
+
 describe('applyCanonicalSessions', () => {
   it('merges server sessions into local store by id', async () => {
     const { deps } = createMemoryDeps()

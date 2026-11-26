@@ -16,6 +16,7 @@ type TimerViewProps = {
 export function TimerView({ refreshKey = 0 }: TimerViewProps) {
   const { roleContext } = useAuth()
   const ownerId = roleContext?.focusedTrackerOwnerId ?? ''
+  // Viewer live chrono / focus switching: Task 10 (viewerOwnerIds already on roleContext).
   const timer = useTimerContext()
 
   const { sessions } = useSessions(ownerId, refreshKey)

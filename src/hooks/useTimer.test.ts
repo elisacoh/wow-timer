@@ -102,3 +102,100 @@ describe('useTimer elapsed tick', () => {
     expect(deps.enqueueStop).not.toHaveBeenCalled()
   })
 })
+
+describe('useTimer play/pause mutations', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T10:00:00.000Z'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('play enqueues start, flushes, and calls onMutation', async () => {
+    const flushAfterMutation = vi.fn().mockResolvedValue(undefined)
+    const deps: UseTimerDeps = {
+      findActiveSession: vi.fn().mockResolvedValue(undefined),
+      enqueueStart: vi.fn().mockResolvedValue(undefined),
+      enqueueStop: vi.fn(),
+      flushAfterMutation,
+    }
+    const onMutation = vi.fn()
+
+    const { result } = renderHook(() =>
+      useTimer({ ownerId: 'user-1', canControl: true, deps, onMutation }),
+    )
+
+    await act(async () => {
+      await result.current.play()
+    })
+
+    expect(deps.enqueueStart).toHaveBeenCalledOnce()
+    expect(deps.enqueueStart).toHaveBeenCalledWith(
+      expect.any(String),
+      '2026-01-01T10:00:00.000Z',
+      'user-1',
+    )
+    expect(flushAfterMutation).toHaveBeenCalled()
+    expect(onMutation).toHaveBeenCalled()
+  })
+
+  it('play joining active session still flushes and calls onMutation', async () => {
+    const startedAt = '2026-01-01T09:00:00.000Z'
+    const flushAfterMutation = vi.fn().mockResolvedValue(undefined)
+    const deps: UseTimerDeps = {
+      findActiveSession: vi.fn().mockResolvedValue(activeSession(startedAt)),
+      enqueueStart: vi.fn(),
+      enqueueStop: vi.fn(),
+      flushAfterMutation,
+    }
+    const onMutation = vi.fn()
+
+    const { result } = renderHook(() =>
+      useTimer({ ownerId: 'user-1', canControl: true, deps, onMutation }),
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    deps.findActiveSession.mockClear()
+
+    await act(async () => {
+      await result.current.play()
+    })
+
+    expect(deps.enqueueStart).not.toHaveBeenCalled()
+    expect(flushAfterMutation).toHaveBeenCalled()
+    expect(onMutation).toHaveBeenCalled()
+  })
+
+  it('pause enqueues stop, flushes, and calls onMutation', async () => {
+    const startedAt = '2026-01-01T10:00:00.000Z'
+    const flushAfterMutation = vi.fn().mockResolvedValue(undefined)
+    const deps: UseTimerDeps = {
+      findActiveSession: vi.fn().mockResolvedValue(activeSession(startedAt)),
+      enqueueStart: vi.fn(),
+      enqueueStop: vi.fn().mockResolvedValue(undefined),
+      flushAfterMutation,
+    }
+    const onMutation = vi.fn()
+
+    const { result } = renderHook(() =>
+      useTimer({ ownerId: 'user-1', canControl: true, deps, onMutation }),
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    await act(async () => {
+      await result.current.pause()
+    })
+
+    expect(deps.enqueueStop).toHaveBeenCalledOnce()
+    expect(deps.enqueueStop).toHaveBeenCalledWith('sess-1', '2026-01-01T10:00:00.000Z', 0)
+    expect(flushAfterMutation).toHaveBeenCalled()
+    expect(onMutation).toHaveBeenCalled()
+  })
+})

@@ -39,7 +39,7 @@ async function defaultEnqueueStart(
   startedAt: string,
   ownerId: string,
 ): Promise<void> {
-  const payload: StartSessionPayload = { sessionId, startedAt }
+  const payload: StartSessionPayload = { sessionId, startedAt, userId: ownerId }
   await enqueueMutation({
     id: crypto.randomUUID(),
     type: 'start_session',
@@ -47,11 +47,6 @@ async function defaultEnqueueStart(
     clientTimestamp: Date.now(),
     status: 'pending',
   })
-  const db = await getDb()
-  const s = await db.get('sessions', sessionId)
-  if (s && !s.userId) {
-    await db.put('sessions', { ...s, userId: ownerId })
-  }
 }
 
 async function defaultEnqueueStop(
@@ -160,6 +155,8 @@ export function useTimer({
     const existing = await depsRef.current.findActiveSession(ownerId)
     if (existing) {
       setActiveSession(existing)
+      await depsRef.current.flushAfterMutation?.()
+      onMutation?.()
       return
     }
     const sessionId = crypto.randomUUID()
