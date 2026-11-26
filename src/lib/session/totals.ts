@@ -2,11 +2,16 @@ import { jerusalemHourBoundsUtc } from '../time/jerusalem'
 import { mergeIntervals, unionDurationMs } from '../time/intervals'
 import type { Session } from './types'
 
-export function cellFillRatio(session: Session, dayKey: string, hour: number): number {
+export function cellFillRatio(
+  session: Session,
+  dayKey: string,
+  hour: number,
+  nowMs: number = Date.now(),
+): number {
   if (session.deletedAt) return 0
 
   const sessionStart = new Date(session.startedAt).getTime()
-  const sessionEnd = session.endedAt ? new Date(session.endedAt).getTime() : Number.POSITIVE_INFINITY
+  const sessionEnd = session.endedAt ? new Date(session.endedAt).getTime() : nowMs
   const { startMs: cellStart, endMs: cellEnd } = jerusalemHourBoundsUtc(dayKey, hour)
 
   const overlapStart = Math.max(sessionStart, cellStart)

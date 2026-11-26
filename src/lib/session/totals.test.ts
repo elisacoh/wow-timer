@@ -34,6 +34,15 @@ describe('cellFillRatio', () => {
     })
     expect(cellFillRatio(s, '2024-01-15', 12)).toBe(0)
   })
+
+  it('clips active session to nowMs for live grid fill', () => {
+    const started = '2024-01-15T08:00:00.000Z' // 10:00 Jerusalem
+    const nowMs = new Date('2024-01-15T08:30:00.000Z').getTime() // 10:30 Jerusalem
+    const s = session({ startedAt: started, endedAt: null })
+
+    expect(cellFillRatio(s, '2024-01-15', 10, nowMs)).toBeCloseTo(0.5, 5)
+    expect(cellFillRatio(s, '2024-01-15', 11, nowMs)).toBe(0)
+  })
 })
 
 describe('totalMsForRange', () => {

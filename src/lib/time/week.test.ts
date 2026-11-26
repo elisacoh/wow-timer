@@ -42,4 +42,44 @@ describe('weekRangeContaining', () => {
       minute: 59,
     })
   })
+
+  it('week boundaries stay Sun–Sat across Israel spring-forward (Mar 2024)', () => {
+    // DST starts Fri 2024-03-29 02:00 Jerusalem → 03:00; instant is Thu in that week
+    const { weekStartUtc, weekEndUtc } = weekRangeContaining('2024-03-28T12:00:00.000Z')
+
+    expect(toZonedParts(weekStartUtc)).toMatchObject({
+      y: 2024,
+      m: 3,
+      d: 24,
+      hour: 0,
+      minute: 0,
+    })
+    expect(toZonedParts(weekEndUtc)).toMatchObject({
+      y: 2024,
+      m: 3,
+      d: 30,
+      hour: 23,
+      minute: 59,
+    })
+  })
+
+  it('week boundaries stay Sun–Sat across Israel fall-back (Oct 2024)', () => {
+    // DST ends Sun 2024-10-27 02:00 Jerusalem → 01:00
+    const { weekStartUtc, weekEndUtc } = weekRangeContaining('2024-10-29T10:00:00.000Z')
+
+    expect(toZonedParts(weekStartUtc)).toMatchObject({
+      y: 2024,
+      m: 10,
+      d: 27,
+      hour: 0,
+      minute: 0,
+    })
+    expect(toZonedParts(weekEndUtc)).toMatchObject({
+      y: 2024,
+      m: 11,
+      d: 2,
+      hour: 23,
+      minute: 59,
+    })
+  })
 })
