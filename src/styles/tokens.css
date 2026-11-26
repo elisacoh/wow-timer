@@ -1,0 +1,17 @@
+:root {
+  /* Textured sketchbook paper, warm brown ink, muted teal accent */
+  --paper: #ebe4d6;
+  --ink: #3d3428;
+  --accent: #4a7c72;
+
+  --font-display: 'Caveat', 'Segoe Print', cursive;
+  --font-body: 'Comic Neue', 'Trebuchet MS', sans-serif;
+
+  --paper-texture: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgb(61 52 40 / 0.03) 2px,
+    rgb(61 52 40 / 0.03) 4px
+  );
+}
